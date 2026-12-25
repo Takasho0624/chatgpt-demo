@@ -93,6 +93,7 @@ function clearRemoteAudio(): void {
 
 export function stopRealtimeTest(): void {
   connecting = false;
+  turnQueue?.dispose();
   turnQueue = null;
   introState = 'idle';
   introResponseId = null;
@@ -208,8 +209,8 @@ async function startRealtimeTest(): Promise<void> {
     microphone.getTracks().forEach(track => peer!.addTrack(track, microphone!));
     channel = peer.createDataChannel('oai-events');
     turnQueue = createLive2dTurnQueue(send, blocked => {
-      // A strict half-duplex gate for the public Live2D bar: even network-side
-      // VAD cannot hear interjections while Kei is generating or speaking.
+      // Protect the first four seconds of actual playback, then allow barge-in.
+      // The intro keeps its original separate microphone gate.
       const enabled = !blocked && introState === 'finished';
       microphone?.getAudioTracks().forEach(track => { track.enabled = enabled; });
       if (introState === 'finished') {
@@ -228,7 +229,7 @@ async function startRealtimeTest(): Promise<void> {
     channel.onmessage = event => {
       try {
         const message = JSON.parse(event.data);
-        // Never cancel playback on a new VAD event. Let its response finish.
+        // Server VAD may interrupt playback once the four-second mic gate opens.
         turnQueue?.onEvent(message);
         if (introState === 'playing' && message.type === 'response.created' && !introResponseId) {
           introResponseId = message.response?.id ?? null;
