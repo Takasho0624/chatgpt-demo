@@ -710,7 +710,7 @@ ${memory || 'まだ特にありません。'}
                        */
 
                       silence_duration_ms:
-                        850,
+                        2200,
 
 
                       /*
