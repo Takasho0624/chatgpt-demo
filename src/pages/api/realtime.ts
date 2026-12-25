@@ -710,25 +710,25 @@ ${memory || 'まだ特にありません。'}
                        */
 
                       silence_duration_ms:
-                        2200,
+                        850,
 
 
                       /*
-                       * 発話終了後に
-                       * 自動応答
+                       * VAD は保持し、応答開始は
+                       * Live2D 側で発話終了後に管理
                        */
 
                       create_response:
-                        true,
+                        false,
 
 
                       /*
-                       * お客様の割り込みで
-                       * けいの発話を止める
+                       * お客様の相づち・横やりでは
+                       * けいの発話を中断しない
                        */
 
                       interrupt_response:
-                        true,
+                        false,
                     } : null,
                   },
 

@@ -1,3 +1,5 @@
+import { createLive2dTurnQueue } from './lib/live2d-turn-queue.mjs';
+
 // 音量ベースの口開閉だけを調整する値。attack/release/smoothing は秒あたりの追従速度。
 const LIP_SYNC = {
   threshold: 0.015,
@@ -35,6 +37,7 @@ let introHeard = false;
 let introLastSoundAt = 0;
 let introServerStoppedAt = 0;
 const completedCalls = new Set<string>();
+let turnQueue: ReturnType<typeof createLive2dTurnQueue> | null = null;
 
 function updateDemoClock(): void {
   if (!demoStartedAt || demoExpired) return;
@@ -90,6 +93,7 @@ function clearRemoteAudio(): void {
 
 export function stopRealtimeTest(): void {
   connecting = false;
+  turnQueue = null;
   introState = 'idle';
   introResponseId = null;
   introResponseCompleted = false;
@@ -117,8 +121,11 @@ function send(event: object): void {
 
 async function handleToolCall(message: { name?: string; call_id?: string; arguments?: string }): Promise<void> {
   const callId = message.call_id;
-  if (!callId || completedCalls.has(callId)) return;
+  const ownQueue = turnQueue;
+  if (!callId || !ownQueue || completedCalls.has(callId) ||
+      (message.name !== 'search_web' && message.name !== 'serve_cocktail')) return;
   completedCalls.add(callId);
+  ownQueue.toolStarted();
   let args: Record<string, unknown> = {};
   try { args = JSON.parse(message.arguments || '{}'); } catch { /* empty output below */ }
   let output = '';
@@ -137,10 +144,12 @@ async function handleToolCall(message: { name?: string; call_id?: string; argume
     // このページはモデルと音声のテストのみ。関数呼び出しを完了して会話を継続する。
     output = JSON.stringify({ success: false, reason: 'Live2Dテストページではカクテル提供を表示できません' });
   } else return;
+  // A search from a previous connection must not affect a new conversation.
+  if (turnQueue !== ownQueue) return;
   send({ type: 'conversation.item.create', item: {
     type: 'function_call_output', call_id: callId, output,
   } });
-  send({ type: 'response.create' });
+  ownQueue.toolFinished();
   connection.textContent = 'つながったよ🎙️ 話しかけてね';
 }
 
@@ -199,18 +208,21 @@ async function startRealtimeTest(): Promise<void> {
     introServerStoppedAt = 0;
     microphone.getTracks().forEach(track => peer!.addTrack(track, microphone!));
     channel = peer.createDataChannel('oai-events');
+    turnQueue = createLive2dTurnQueue(send);
     channel.onopen = () => {
       connecting = false;
       stopButton.disabled = false;
       beginDemoClock();
       connection.textContent = 'けいが挨拶しています。終わったら話しかけてください';
-      send({ type: 'response.create', response: { instructions:
-        `お客様が来店しました。現在の日本時間は「${japanTime().currentTime}」です。最初の発話は必ずこの順番で、時間帯に合う短い挨拶、「AIバー、ボイスアンドモルトのけいです。」、「どうお呼びすればよろしいですか？」を続けて話してください。希望する呼ばれ方はまだ分からないので、固定名は使いません。呼び方は最初の一回だけ尋ね、落ち着いたバーの接客口調にしてください。`,
-      } });
+      turnQueue?.request(
+        `お客様が来店しました。現在の日本時間は「${japanTime().currentTime}」です。最初の発話は必ずこの順番で、時間帯に合う短い挨拶、「AIバー、ボイスアンドモルトのけいです。」、「どうお呼びすればよろしいですか？」を続けて話してください。希望する呼ばれ方はまだ分からないので、固定名は使いません。呼び方は最初の一回だけ尋ね、落ち着いたバーの接客口調にしてください。`);
+
     };
     channel.onmessage = event => {
       try {
         const message = JSON.parse(event.data);
+        // Never cancel playback on a new VAD event. Let its response finish.
+        turnQueue?.onEvent(message);
         if (introState === 'playing' && message.type === 'response.created' && !introResponseId) {
           introResponseId = message.response?.id ?? null;
         }
