@@ -1,7 +1,8 @@
 // Public Live2D only: preserve audio playback and queue user/tool turns.
 export const OVERLAP_INSTRUCTIONS = 'あなたはAIバー、ボイスアンドモルトのけいです。直前にあなたが話している間にお客様の声が重なりました。前の話を繰り返さず、明らかな短い相づちなら軽く受け止めて自然に会話してください。何か言いたそうだった場合は「ん？今、何か言った？」など短く自然に聞き返し、相手の答えを待ってください。はっきり聞き取れた質問なら、聞き取れた内容を短く確認し、その質問にそのまま答えて構いません。聞こえなかった内容は推測しないでください。呼び名・会話履歴・バーの落ち着いた日本語の口調を守って、回答は通常1〜3文にしてください。';
 
-export function createLive2dTurnQueue(send) {
+/** @param {(event: object) => void} send @param {(blocked: boolean) => void} setMicrophoneBlocked */
+export function createLive2dTurnQueue(send, setMicrophoneBlocked = () => {}) {
   let requested = false;
   let generating = null;
   const playing = new Set();
@@ -13,14 +14,25 @@ export function createLive2dTurnQueue(send) {
   let overlapped = false;
   let pendingTools = 0;
   let pendingToolReply = false;
+  let microphoneBlocked = false;
 
   function responseBusy() {
     return requested || generating !== null || playing.size > 0;
   }
 
+  function syncMicrophone() {
+    const blocked = responseBusy();
+    if (blocked !== microphoneBlocked) {
+      microphoneBlocked = blocked;
+      setMicrophoneBlocked(blocked);
+    }
+  }
+
   function request(instructions) {
     if (responseBusy()) return false;
     requested = true;
+    // Close the actual mic track before requesting any assistant speech.
+    syncMicrophone();
     send(instructions
       ? { type: 'response.create', response: { instructions } }
       : { type: 'response.create' });
@@ -80,11 +92,13 @@ export function createLive2dTurnQueue(send) {
         break;
       }
     }
+    syncMicrophone();
   }
 
   return {
     onEvent,
     request,
+    isMicrophoneBlocked: responseBusy,
     toolStarted() { pendingTools += 1; },
     toolFinished() {
       pendingTools = Math.max(0, pendingTools - 1);

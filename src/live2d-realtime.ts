@@ -64,8 +64,8 @@ function beginDemoClock(): void {
 function finishIntroduction(): void {
   if (introState !== 'server-stopped' || !introResponseCompleted || !introHeard || !introLastSoundAt) return;
   if (performance.now() - introLastSoundAt < 450) return;
-  microphone?.getAudioTracks().forEach(track => { track.enabled = true; });
   introState = 'finished';
+  microphone?.getAudioTracks().forEach(track => { track.enabled = !turnQueue?.isMicrophoneBlocked(); });
   connection.textContent = 'つながったよ🎙️ 話しかけてね';
 }
 
@@ -150,7 +150,6 @@ async function handleToolCall(message: { name?: string; call_id?: string; argume
     type: 'function_call_output', call_id: callId, output,
   } });
   ownQueue.toolFinished();
-  connection.textContent = 'つながったよ🎙️ 話しかけてね';
 }
 
 async function startRealtimeTest(): Promise<void> {
@@ -208,7 +207,15 @@ async function startRealtimeTest(): Promise<void> {
     introServerStoppedAt = 0;
     microphone.getTracks().forEach(track => peer!.addTrack(track, microphone!));
     channel = peer.createDataChannel('oai-events');
-    turnQueue = createLive2dTurnQueue(send);
+    turnQueue = createLive2dTurnQueue(send, blocked => {
+      // A strict half-duplex gate for the public Live2D bar: even network-side
+      // VAD cannot hear interjections while Kei is generating or speaking.
+      const enabled = !blocked && introState === 'finished';
+      microphone?.getAudioTracks().forEach(track => { track.enabled = enabled; });
+      if (introState === 'finished') {
+        connection.textContent = blocked ? 'けいが話しています…' : 'つながったよ🎙️ 話しかけてね';
+      }
+    });
     channel.onopen = () => {
       connecting = false;
       stopButton.disabled = false;
@@ -244,8 +251,8 @@ async function startRealtimeTest(): Promise<void> {
           introState = 'server-stopped';
           introServerStoppedAt = performance.now();
         }
-        if (introState === 'finished' && message.type === 'input_audio_buffer.speech_started') connection.textContent = 'うんうん…';
-        if (introState === 'finished' && message.type === 'input_audio_buffer.speech_stopped') connection.textContent = 'ちょっと考えてる…';
+        if (introState === 'finished' && !turnQueue?.isMicrophoneBlocked() && message.type === 'input_audio_buffer.speech_started') connection.textContent = 'うんうん…';
+        if (introState === 'finished' && !turnQueue?.isMicrophoneBlocked() && message.type === 'input_audio_buffer.speech_stopped') connection.textContent = 'ちょっと考えてる…';
         if (message.type === 'response.function_call_arguments.done') void handleToolCall(message);
         if (message.type === 'error') {
           console.error('Realtime API error:', message);
